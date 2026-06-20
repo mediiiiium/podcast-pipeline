@@ -1,0 +1,5 @@
+# 番組設定ファイル
+# 番組ディレクトリ直下に config.txt として保存する
+
+show_name=あなたの番組名
+show_id=your-show-id

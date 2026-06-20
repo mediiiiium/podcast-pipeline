@@ -1,0 +1,10 @@
+.env
+*.wav
+*.mp3
+*.mp4
+episodes/
+inbox/
+_confirmation/
+__pycache__/
+*.pyc
+.DS_Store
