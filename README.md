@@ -11,6 +11,7 @@ PodTrak P4 などのマルチトラック収録音声を、ノイズ除去・レ
 
 | 版 | 内容 |
 |---|---|
+| 2.2 | `transcribe` が Kaggle の GPU を直接使うようにした（上げる・待つ・受け取るまで自動）。GPU の順番待ちが15分を超えたら Mac に切り替える。Kaggle を設定していなければ従来どおり Mac |
 | 2.1 | 文字起こしを Kaggle の無料 GPU（T4）で回せるようにした（`kaggle/`）。88分の音声で、Mac（M2・8GB）の約42分が約3分になる |
 | 2.0 | 音声の後処理を Auphonic から無料のローカル処理（DeepFilterNet + ffmpeg）に切り替え。間を詰める `gaps`、サウンドパッド対応、配信済みにする `archive`、通し聴き前の自動チェックを追加。文字起こしを日本語特化の kotoba-whisper にし、中断からの再開に対応 |
 | 1.0 | 最初の公開版（Auphonic で後処理） |
@@ -97,7 +98,7 @@ python pipeline.py <番組> auphonic
 | `gaps` | 誰も喋っていない2秒以上の間を0.8秒に詰めて `mixdown.wav` を作る。判定はミックス前の各マイクで行う。残したい間（乾杯で注ぐ音など）は `gaps_keep.txt` に時刻を書く。詰めたくない回は `--no-gaps` |
 | `concat` | `intro.wav + mixdown.wav + outro.wav` をクロスフェードで結合 → `final.mp3`。収録中にサウンドパッドでイントロ/アウトロを流した回は自動で外す（`--intro` / `--no-intro` などで上書き可）。最後に全編を走査して、長い無音・音割れ・ラウドネスの異常を `audio_scan.txt` に書く |
 | `confirm` | `final.mp3` を Google Drive の確認用フォルダにアップロードし、共有リンクと連絡文面を出力 |
-| `transcribe` | `final.mp3` を kotoba-whisper で文字起こし → `transcript.txt`。途中で止まっても、次に実行すると続きから再開する（`--restart` で最初から） |
+| `transcribe` | `final.mp3` を kotoba-whisper で文字起こし → `transcript.txt`。Kaggle を設定していれば GPU で回す（[kaggle/README.md](kaggle/README.md)）。Mac で回すとき（`--local` か Kaggle 未設定）は、途中で止まっても次に実行すると続きから再開する（`--restart` で最初から） |
 | `archive` | `final.mp3` / `transcript.txt` / `shownotes.md` を Drive のアーカイブにコピーし、サイズが一致したらローカルから消す |
 
 ### 編集用コマンド
@@ -156,9 +157,9 @@ my-podcast/
 
 ---
 
-## 文字起こしを Kaggle の GPU で回す（2.1）
+## 文字起こしを Kaggle の GPU で回す（2.1〜）
 
-Mac の CPU だと、88分の音声の文字起こしに約42分かかります。Kaggle の無料 GPU（T4）なら約3分で、精度を上げる設定（beam 5）にもできます。手順と、動くまでにつまずいた点は [kaggle/README.md](kaggle/README.md) にあります。
+Mac の CPU だと、88分の音声の文字起こしに約42分かかります。Kaggle の無料 GPU（T4）なら約3分で、精度を上げる設定（beam 5）にもできます。2.2 から `transcribe` が Kaggle との往復を自動でやります。ただし GPU の順番待ちが長い日があり（夕方に46分待ったことがある）、15分を超えたら Mac に切り替えます。手順と、動くまでにつまずいた点は [kaggle/README.md](kaggle/README.md) にあります。
 
 | | Mac（M2・8GB、CPU） | Kaggle T4 |
 |---|---|---|

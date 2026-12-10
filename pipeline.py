@@ -734,10 +734,131 @@ def _last_transcript_timestamp(transcript_path: Path):
     return h * 3600 + m * 60 + s
 
 
-def cmd_transcribe(episode_dir: Path, force: bool = False, restart: bool = False) -> None:
-    """final.mp3 を Whisper で文字起こし → transcript.txt
-    中断（プロセス強制終了など）で途中までしか書けていない場合、
-    次回実行時に続きから自動再開する（--restart で最初からやり直し）。
+def _kaggle_cli() -> str:
+    """Kaggle CLI のパス。新方式のトークン（~/.kaggle/access_token）は CLI 2.x でしか読めず、
+    PATH の先頭に古い 1.x が居ることがあるので、pipx の場所を優先する"""
+    cands = [os.environ.get("KAGGLE_CLI"), str(Path.home() / ".local" / "bin" / "kaggle"),
+             shutil.which("kaggle")]
+    for c in cands:
+        if c and Path(c).exists():
+            return c
+    sys.exit("Kaggle CLI が見つかりません（pipx install kaggle。--local で Mac で回せます）")
+
+
+def _kaggle(*args, check=True) -> str:
+    r = subprocess.run([_kaggle_cli(), *args], capture_output=True, text=True)
+    out = (r.stdout + r.stderr).strip()
+    if check and r.returncode != 0:
+        sys.exit(f"kaggle {' '.join(args[:2])} が失敗しました:\n{out}\n（--local で Mac で回せます）")
+    return out
+
+
+KAGGLE_QUEUE_LIMIT_MIN = int(os.environ.get("KAGGLE_QUEUE_LIMIT_MIN", "15"))
+
+
+def cmd_transcribe_kaggle(episode_dir: Path):
+    """final.mp3 を Kaggle（GPU T4）で文字起こし → transcript.txt
+    戻り値: True=完了 / False=順番待ちが KAGGLE_QUEUE_LIMIT_MIN 分を超えた /
+    None=Kaggle の設定が無い（どちらも呼び出し側が Mac に切り替える）。
+    手順: private データセットに音声を新しい版として上げる → カーネルを push →
+    終わるまで待つ → 出力を落として transcript.txt に置く。
+    カーネルの置き場は .env の KAGGLE_KERNEL_DIR（省略時は ./kaggle）。
+    カーネル ID とデータセット ID はそこの kernel-metadata.json から読む。
+    EP033（88分）で文字起こし約3分。アップロードと起動を含めた待ちは実測を README に"""
+    import json
+    import tempfile
+    import uuid
+
+    final = episode_dir / "final.mp3"
+    kernel_dir = Path(os.environ.get("KAGGLE_KERNEL_DIR", PODCAST_ROOT / "kaggle")).expanduser()
+    meta_path = kernel_dir / "kernel-metadata.json"
+    if not meta_path.exists():
+        # Kaggle を設定していない環境（公開リポをそのまま使う人など）は、従来どおり Mac で回す
+        print(f"Kaggle の設定（{meta_path}）が無いので Mac で文字起こしします")
+        return None
+    meta = json.loads(meta_path.read_text())
+    kernel_id, dataset_id = meta["id"], meta["dataset_sources"][0]
+
+    show = episode_dir.parent.parent.name
+    stem = f"{show}_ep{episode_dir.name}"
+    run_id = uuid.uuid4().hex
+
+    with tempfile.TemporaryDirectory(prefix="kaggle_transcribe_") as tmp:
+        up = Path(tmp) / "upload"
+        up.mkdir()
+        # データセットの版は中身の丸ごと差し替え。今回の1本だけを置く
+        try:
+            os.link(final, up / f"{stem}.mp3")
+        except OSError:
+            shutil.copyfile(final, up / f"{stem}.mp3")
+        (up / "run.json").write_text(json.dumps({"run_id": run_id, "audio": stem}))
+        (up / "dataset-metadata.json").write_text(json.dumps({"id": dataset_id}))
+
+        size_mb = final.stat().st_size / 1e6
+        t_start = time.time()
+        print(f"[1/4] 音声をアップロード中（{size_mb:.0f}MB → {dataset_id}）...")
+        # -d: 古い版（前の回の音声）は消す。原本は手元と Drive にある
+        _kaggle("datasets", "version", "-p", str(up), "-m", stem, "-d", "-q")
+
+        print("[2/4] データセットの反映待ち...")
+        for _ in range(60):
+            if "ready" in _kaggle("datasets", "status", dataset_id, check=False).lower():
+                break
+            time.sleep(10)
+        else:
+            sys.exit("データセットが10分たっても ready になりません。少し待って再実行してください")
+
+        print(f"[3/4] Kaggle で実行中（{kernel_id}）...")
+        _kaggle("kernels", "push", "-p", str(kernel_dir))
+        t0 = time.time()
+        last = None
+        while True:
+            time.sleep(30)
+            if time.time() - t0 > 60 * 60:
+                sys.exit(f"1時間たっても終わりません。https://www.kaggle.com/code/{kernel_id} を確認してください")
+            st = _kaggle("kernels", "status", kernel_id, check=False)
+            if "KernelWorkerStatus" not in st:
+                continue  # 通信の一時的な失敗（SSL の切断など）。次の問い合わせで取り直す
+            state = st.rsplit(".", 1)[-1].strip('" ').lower()
+            if state != last:
+                print(f"  {int(time.time() - t0) // 60}分: {state}")
+                last = state
+            # push 直後に前回の COMPLETE が見えても、run.json の照合で取り違えは防げる
+            if state in ("complete", "error", "cancel_acknowledged", "cancelled"):
+                break
+            # GPU の順番待ちは数分のこともあれば46分のこともあった（2026-12-10）。
+            # Mac なら88分の回で約42分なので、待ちすぎたら Mac に切り替える。
+            # CLI に取り消しが無いので Kaggle 側はそのまま走る（数分の GPU 消費で済む）
+            if state == "queued" and time.time() - t0 > KAGGLE_QUEUE_LIMIT_MIN * 60:
+                print(f"\nKaggle の順番待ちが{KAGGLE_QUEUE_LIMIT_MIN}分を超えたので、Mac での文字起こしに切り替えます")
+                return False
+
+        print("[4/4] 結果を取得中...")
+        out = Path(tmp) / "out"
+        _kaggle("kernels", "output", kernel_id, "-p", str(out), "-o", check=False)
+        run_json = out / "run.json"
+        got = json.loads(run_json.read_text()).get("run_id") if run_json.exists() else None
+        result = out / f"{stem}.transcript.txt"
+        if state != "complete" or got != run_id or not result.exists():
+            log = next(out.glob("*.log"), None)
+            tail = "\n".join(log.read_text(errors="replace").splitlines()[-15:]) if log else ""
+            sys.exit(f"Kaggle の結果が今回のものではないか、失敗しています（状態: {state}）。\n"
+                     f"{tail}\nhttps://www.kaggle.com/code/{kernel_id} を確認。--local で Mac で回せます")
+
+        dest = episode_dir / "transcript.txt"
+        shutil.copyfile(result, dest)
+        lines = [l for l in dest.read_text().splitlines() if l.strip()]
+        print(f"\n文字起こし完了: {dest.relative_to(PODCAST_ROOT)}（{len(lines)}行、"
+              f"最後 {lines[-1].split(']')[0]}]、全体 {int(time.time() - t_start) // 60}分）")
+        return True
+
+
+def cmd_transcribe(episode_dir: Path, force: bool = False, restart: bool = False,
+                   local: bool = False) -> None:
+    """final.mp3 を文字起こし → transcript.txt
+    既定は Kaggle（GPU）。--local で Mac の faster-whisper を使う。
+    Mac で中断（プロセス強制終了など）して途中までしか書けていない場合、
+    次回 --local 実行時に続きから自動再開する（--restart で最初からやり直し）。
     """
     final = episode_dir / "final.mp3"
     if not final.exists():
@@ -765,6 +886,15 @@ def cmd_transcribe(episode_dir: Path, force: bool = False, restart: bool = False
         answer = input("続けますか？ [y/N]: ").strip().lower()
         if answer != "y":
             sys.exit("中止しました")
+
+    if not local:
+        done = cmd_transcribe_kaggle(episode_dir)
+        if done:
+            return
+        if done is False:
+            # 順番待ちから切り替えた場合、前に作った transcript.txt を「中断分」と取り違えて
+            # 続きから書かないよう、最初から作り直す
+            restart = True
 
     try:
         from faster_whisper import WhisperModel
@@ -1003,7 +1133,8 @@ def main():
     parser.add_argument("--episode", help="エピソード番号（省略時は最新）")
     parser.add_argument("--at", help="再生開始時間 例: 00:45:12（playコマンド用）")
     parser.add_argument("--force", action="store_true", help="ステータス確認をスキップ（transcribe用）")
-    parser.add_argument("--restart", action="store_true", help="transcript.txtを破棄して最初からやり直す（transcribe用）")
+    parser.add_argument("--restart", action="store_true", help="transcript.txtを破棄して最初からやり直す（transcribe --local用）")
+    parser.add_argument("--local", action="store_true", help="Kaggle を使わず Mac で文字起こしする（transcribe用）")
     # concat 用。省略時は SOUND_PAD の有無・鳴った位置から自動判定する
     parser.add_argument("--intro", dest="use_intro", action="store_true", default=None, help="intro.wav を付ける（concat用）")
     parser.add_argument("--no-intro", dest="use_intro", action="store_false", help="intro.wav を付けない（concat用）")
@@ -1053,7 +1184,7 @@ def main():
         cmd_archive(show_dir, episode_dir)
 
     if args.step in ("transcribe",):
-        cmd_transcribe(episode_dir, force=args.force, restart=args.restart)
+        cmd_transcribe(episode_dir, force=args.force, restart=args.restart, local=args.local)
 
     if args.step in ("play",):
         cmd_play(episode_dir, args.at)

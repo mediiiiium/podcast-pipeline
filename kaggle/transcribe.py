@@ -55,6 +55,14 @@ if not audios:
     subprocess.run(["find", "/kaggle/input", "-maxdepth", "4"])
     raise SystemExit("音声が見つかりません: /kaggle/input")
 
+# pipeline.py は音声と一緒に run.json（実行ごとの ID）を上げてくる。出力へそのまま写し、
+# Mac 側が「今回上げた音声の結果か」を確かめられるようにする（前回の出力や、
+# 反映前の古いデータセット版を掴んだ実行を取り違えないため）
+import shutil
+for run_json in glob.glob("/kaggle/input/**/run.json", recursive=True):
+    shutil.copy(run_json, os.path.join(OUT_DIR, "run.json"))
+    print("run.json:", open(run_json).read().strip())
+
 t0 = time.time()
 model = WhisperModel(MODEL, device="cuda", compute_type="float16")
 print(f"モデル読み込み: {time.time() - t0:.1f}秒")

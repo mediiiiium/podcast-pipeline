@@ -15,19 +15,22 @@ Mac（M2・メモリ8GB）では faster-whisper が CPU で動くので、`pipel
 
 ## 回し方
 
-1. [Kaggle CLI](https://github.com/Kaggle/kaggle-api) を入れて、API トークンを設定する
-2. 音声（mp3 / wav / m4a）を **private** のデータセットとして上げる
+1. [Kaggle CLI](https://github.com/Kaggle/kaggle-api)（2.x）を入れて、API トークンを設定する
+2. **private** のデータセットを1つ作っておく（中身は何でもよい。毎回 `pipeline.py` が新しい版に差し替える）
    ```bash
-   kaggle datasets create -p <音声を入れたフォルダ>   # 初回は dataset-metadata.json が必要（kaggle datasets init）
+   kaggle datasets create -p <フォルダ>   # 初回は dataset-metadata.json が必要（kaggle datasets init）
    ```
 3. `kernel-metadata.json.example` を `kernel-metadata.json` にコピーし、`id` と `dataset_sources` を自分のものにする
-4. 実行して、結果を取ってくる
+4. あとはいつもどおり
    ```bash
-   kaggle kernels push -p kaggle
-   kaggle kernels status <Kaggleユーザー名>/podcast-transcribe
-   kaggle kernels output <Kaggleユーザー名>/podcast-transcribe -p kaggle/out
+   python pipeline.py <番組> transcribe
    ```
-5. `<名前>.transcript.txt` を `episodes/{NNN}/transcript.txt` に置けば、`play` / `find-start` でそのまま使える（形式は `pipeline.py` と同じ `[HH:MM:SS] 本文`）
+   `final.mp3` をデータセットの新しい版として上げ（古い版は消す）→ カーネルを push → 終わるまで待つ → 結果を `transcript.txt` に置く、まで自動で進む
+
+- `kaggle/kernel-metadata.json` が無ければ、これまでどおり Mac で回る。Kaggle を使わずに回したいときは `--local`
+- カーネルの置き場を変えるときは `.env` に `KAGGLE_KERNEL_DIR=...`
+- **GPU の順番待ちは日によって長い。** 夕方に46分待ったことがある（実行そのものは4分）。順番待ちが15分を超えたら Mac に切り替える。分数は `.env` の `KAGGLE_QUEUE_LIMIT_MIN` で変えられる。CLI に取り消しが無いので、Kaggle 側のジョブはそのまま走る（GPU 数分ぶん）
+- 前回の結果や、反映前の古いデータセット版を取り違えないよう、実行ごとの ID（`run.json`）を音声と一緒に上げ、結果に写されたものと照合している
 
 出演者の声をクラウドに上げることになるので、配信前の収録を上げるかどうかは出演者と決めておいてください。
 
