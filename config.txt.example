@@ -3,3 +3,17 @@
 
 show_name=あなたの番組名
 show_id=your-show-id
+
+# ゲストに確認してもらう番組なら true（confirm で preview_folder_id へ上げ、
+# エピソードの brewery.txt に書いた名前をファイル名に付ける）
+has_guest=false
+
+# 以下は Google Drive のフォルダ ID（URL の folders/ のあとの文字列）。使わないものは書かない
+# 通し聴き用: concat 後に check_EP{NNN}.mp3 を上げ、confirm で消す
+check_folder_id=
+# 確認用（has_guest=false のとき）
+confirm_folder_id=
+# ゲスト確認用（has_guest=true のとき）
+preview_folder_id=
+# 配信済みのアーカイブ先（archive が EP{NNN}/ の下に保管）
+archive_folder_id=

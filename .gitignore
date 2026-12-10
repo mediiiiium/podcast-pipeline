@@ -8,3 +8,9 @@ _confirmation/
 __pycache__/
 *.pyc
 .DS_Store
+*.WAV
+.transcribe.lock
+dev/.venv/
+dev/out/
+kaggle/kernel-metadata.json
+kaggle/out/

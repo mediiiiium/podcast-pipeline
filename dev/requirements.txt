@@ -1,0 +1,7 @@
+# local / gaps ステップ用（python3 -m venv dev/.venv && dev/.venv/bin/pip install -r dev/requirements.txt）
+# 2026-12 時点で動いている版。DeepFilterNet 0.5.6 は torch 2.x と組み合わせて使う
+DeepFilterNet==0.5.6
+torch==2.8.0
+torchaudio==2.8.0
+soundfile==0.13.1
+numpy==1.26.4
