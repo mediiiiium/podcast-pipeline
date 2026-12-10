@@ -1,0 +1,16 @@
+{
+  "code_file": "transcribe.py",
+  "competition_sources": [],
+  "dataset_sources": [
+    "<Kaggleユーザー名>/<音声データセット名>"
+  ],
+  "enable_gpu": true,
+  "enable_internet": true,
+  "id": "<Kaggleユーザー名>/podcast-transcribe",
+  "is_private": true,
+  "kernel_sources": [],
+  "kernel_type": "script",
+  "language": "python",
+  "machine_shape": "NvidiaTeslaT4",
+  "title": "podcast-transcribe"
+}
